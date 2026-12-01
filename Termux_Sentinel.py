@@ -1982,7 +1982,7 @@ def render_main_view(clean_targets, update_targets, selected):
     )
     print(
         make_box_row(
-            f"{NEON_RED}[q]{C_RESET} Cancel & Exit",
+            f"{NEON_YELLOW}[e]{C_RESET} Project Explorer {NEON_RED}[q]{C_RESET} Cancel & Exit",
             border_color=NEON_CYAN,
             cols=cols,
         )
@@ -3101,6 +3101,12 @@ def main():
             time.sleep(1.0)
         elif choice in ("i", "chat", "ai"):
             interactive_ai_chat()
+        elif choice in ("e", "exp", "explorer", "browse"):
+            interactive_explorer()
+            clean_targets = define_cleaning_targets()
+            apps_targets = define_installed_apps()
+            bot_scripts = scan_bot_scripts()
+            running_daemons = scan_running_daemons()
         elif choice == "x":
             run_agentic_ai_advisor(
                 clean_targets, apps_targets, bot_scripts, running_daemons
@@ -3539,8 +3545,763 @@ def cli_hunt(threshold_mb=100, scan_path=HOME_DIR):
         print(f"  {NEON_YELLOW}{sz_str:<10}{C_RESET} {BRIGHT_WHITE}{rel}{C_RESET}{tag}")
 
     print(
-        f"\n{NEON_CYAN}Tip: Move heavy directories to cloud with: {NEON_GREEN}sentinel offload <path>{C_RESET}\n"
+        f"\n{NEON_CYAN}Tip: Move heavy directories to cloud with: {NEON_GREEN}sentinel offload <path>{C_RESET}"
     )
+    print(
+        f"{NEON_CYAN}Tip: Browse & delete unwanted folders with: {NEON_YELLOW}sentinel explorer{C_RESET}\n"
+    )
+
+
+# ==============================================================================
+# INTERACTIVE PROJECT & DIRECTORY EXPLORER (Termux + Proot-Distro Ubuntu)
+# ==============================================================================
+EXPLORER_JUNK_DIRS = {
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "wheels",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".parcel-cache",
+    ".gradle",
+    "tmp",
+}
+EXPLORER_ARCHIVE_EXTS = (".zip", ".tar.gz", ".tgz", ".tar.xz", ".whl", ".apk", ".log")
+EXPLORER_FHS_DIRS = {
+    "bin",
+    "boot",
+    "dev",
+    "etc",
+    "home",
+    "lib",
+    "lib64",
+    "mnt",
+    "opt",
+    "proc",
+    "root",
+    "run",
+    "sbin",
+    "srv",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+}
+
+
+def discover_explorer_roots():
+    """Discovers Termux home and any installed proot-distro container directories."""
+    roots = []
+    seen = set()
+
+    def _add(key, label, path):
+        norm = os.path.abspath(path)
+        if os.path.isdir(norm) and norm not in seen:
+            seen.add(norm)
+            roots.append({"key": key, "label": label, "path": norm})
+
+    _add("termux", "Termux Home (~)", HOME_DIR)
+
+    # Scan standard Termux proot-distro directories
+    proot_bases = [
+        "/data/data/com.termux/files/usr/var/lib/proot-distro/containers",
+        "/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs",
+    ]
+    for base in proot_bases:
+        if not os.path.isdir(base):
+            continue
+        try:
+            entries = sorted(os.scandir(base), key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            distro = entry.name
+            rootfs = (
+                os.path.join(entry.path, "rootfs")
+                if os.path.basename(base) == "containers"
+                else entry.path
+            )
+            if not os.path.isdir(rootfs):
+                continue
+            r_root = os.path.join(rootfs, "root")
+            r_home = os.path.join(rootfs, "home")
+            if os.path.isdir(r_root):
+                _add(f"{distro}-root", f"Proot {distro.title()} (/root)", r_root)
+            if os.path.isdir(r_home):
+                try:
+                    if any(os.scandir(r_home)):
+                        _add(
+                            f"{distro}-home",
+                            f"Proot {distro.title()} (/home)",
+                            r_home,
+                        )
+                except OSError:
+                    pass
+            _add(distro, f"Proot {distro.title()} (/)", rootfs)
+
+    if UBUNTU_ROOT and UBUNTU_ROOT != "/" and os.path.isdir(UBUNTU_ROOT):
+        u_root = os.path.join(UBUNTU_ROOT, "root")
+        if os.path.isdir(u_root):
+            _add("ubuntu-root", "Proot Ubuntu (/root)", u_root)
+        _add("ubuntu", "Proot Ubuntu (/)", UBUNTU_ROOT)
+
+    return roots
+
+
+def is_explorer_critical_path(path):
+    """Blocks deletion of OS roots, Termux core dirs, Sentinel files, and WhatsApp paths."""
+    if not path:
+        return True
+    norm = os.path.abspath(str(path)).rstrip("/\\") or "/"
+    low = norm.lower()
+
+    # Never allow deleting WhatsApp folders anywhere
+    if "whatsapp" in low or "com.whatsapp" in low:
+        return True
+
+    critical_exact = {
+        "/",
+        os.path.abspath(HOME_DIR).rstrip("/\\"),
+        os.path.abspath(VAULT_DIR).rstrip("/\\"),
+        os.path.abspath(UBUNTU_ROOT).rstrip("/\\"),
+        os.path.abspath(os.path.join(HOME_DIR, "storage")).rstrip("/\\"),
+        os.path.abspath(os.path.join(HOME_DIR, ".shortcuts")).rstrip("/\\"),
+        os.path.abspath(os.path.join(HOME_DIR, ".config")).rstrip("/\\"),
+        os.path.abspath(os.path.dirname(os.path.abspath(__file__))).rstrip("/\\"),
+        "/data",
+        "/data/data",
+        "/data/data/com.termux",
+        "/data/data/com.termux/files",
+        "/data/data/com.termux/files/usr",
+        "/data/data/com.termux/files/home",
+        "/storage",
+        "/storage/emulated",
+        "/storage/emulated/0",
+    }
+    if norm in critical_exact or low in {c.lower() for c in critical_exact}:
+        return True
+
+    # Protect any proot-distro rootfs itself and its direct top-level FHS dirs (/etc, /usr, /bin, etc.)
+    if "/proot-distro/" in low:
+        parent = os.path.dirname(norm)
+        base = os.path.basename(norm)
+        if base in ("rootfs", "containers", "installed-rootfs"):
+            return True
+        if os.path.basename(parent) == "rootfs" and base.lower() in EXPLORER_FHS_DIRS:
+            return True
+        if os.path.basename(os.path.dirname(parent)) == "installed-rootfs" and base.lower() in EXPLORER_FHS_DIRS:
+            return True
+
+    return False
+
+
+def _format_age(age_days):
+    if age_days <= 0:
+        return "today"
+    if age_days < 30:
+        return f"{age_days}d"
+    if age_days < 365:
+        return f"{age_days // 30}mo"
+    return f"{age_days // 365}y"
+
+
+def batch_dir_sizes(paths):
+    """Computes directory sizes quickly in parallel using `du -sk`, with safe Python fallback."""
+    sizes = {}
+    if not paths:
+        return sizes
+    du_path = None if IS_WINDOWS else shutil.which("du")
+    if du_path:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _measure(p):
+            try:
+                out = subprocess.check_output(  # nosec B603
+                    [du_path, "-sk", p],
+                    stderr=subprocess.DEVNULL,
+                    timeout=12.0,
+                ).decode("utf-8", errors="ignore")
+                for line in out.splitlines():
+                    parts = line.split("\t", 1)
+                    if len(parts) == 2 and parts[0].strip().isdigit():
+                        return p, int(parts[0].strip()) * 1024
+            except Exception:
+                pass
+            return p, None
+
+        workers = min(6, max(1, len(paths)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for p, val in pool.map(_measure, paths):
+                if val is not None:
+                    sizes[p] = val
+
+    for p in paths:
+        if p not in sizes:
+            try:
+                sz = 0
+                for entry in os.scandir(p):
+                    if entry.is_file(follow_symlinks=False):
+                        sz += entry.stat(follow_symlinks=False).st_size
+                sizes[p] = sz
+            except Exception:
+                sizes[p] = 0
+    return sizes
+
+
+def scan_explorer_dir(target_dir, show_hidden=False, sort_by="size"):
+    """Scans target_dir into sorted, annotated entries with deletion suggestions."""
+    target_abs = os.path.abspath(os.path.expanduser(target_dir))
+    if not os.path.isdir(target_abs):
+        return [], f"Not a valid directory: {target_abs}"
+
+    try:
+        raw_entries = list(os.scandir(target_abs))
+    except OSError as e:
+        return [], str(e)
+
+    now = time.time()
+    visible_entries = []
+    dir_paths = []
+    stats_map = {}
+
+    for entry in raw_entries:
+        if entry.name in (".", ".."):
+            continue
+        if not show_hidden and entry.name.startswith("."):
+            continue
+        try:
+            is_link = entry.is_symlink()
+            is_dir = False if is_link else entry.is_dir(follow_symlinks=False)
+            st = entry.stat(follow_symlinks=False)
+            stats_map[entry.path] = (is_dir, is_link, st)
+            visible_entries.append(entry)
+            if is_dir:
+                dir_paths.append(entry.path)
+        except OSError:
+            continue
+
+    dir_sizes = batch_dir_sizes(dir_paths)
+    items = []
+
+    for entry in visible_entries:
+        is_dir, is_link, st = stats_map[entry.path]
+        sz = 0 if is_link else (dir_sizes.get(entry.path, 0) if is_dir else st.st_size)
+        age_days = max(0, int((now - st.st_mtime) / 86400))
+        age_str = _format_age(age_days)
+        protected = is_protected(entry.path)
+        critical = is_explorer_critical_path(entry.path)
+
+        suggested = False
+        reason = ""
+        name_low = entry.name.lower()
+
+        if not protected and not critical and not is_link:
+            if is_dir and name_low in EXPLORER_JUNK_DIRS:
+                suggested = True
+                reason = "DEPS/BUILD"
+            elif is_dir and "cache" in name_low:
+                suggested = True
+                reason = "CACHE"
+            elif not is_dir and name_low.endswith(EXPLORER_ARCHIVE_EXTS) and sz >= 5 * 1024 * 1024:
+                suggested = True
+                reason = "ARCHIVE"
+            elif age_days >= 30 and is_dir:
+                suggested = True
+                reason = f"OLD {age_str}"
+            elif age_days >= 14 and sz >= 50 * 1024 * 1024:
+                suggested = True
+                reason = f"STALE {age_str}"
+            elif is_dir and sz >= 150 * 1024 * 1024:
+                suggested = True
+                reason = "HEAVY >150M"
+
+        items.append(
+            {
+                "name": entry.name,
+                "path": entry.path,
+                "is_dir": is_dir,
+                "is_link": is_link,
+                "size_bytes": sz,
+                "size_str": human_size(sz),
+                "age_days": age_days,
+                "age_str": age_str,
+                "protected": protected,
+                "critical": critical,
+                "suggested": suggested,
+                "reason": reason,
+            }
+        )
+
+    if sort_by == "age":
+        items.sort(key=lambda x: (-x["age_days"], -x["size_bytes"], x["name"].lower()))
+    elif sort_by == "name":
+        items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+    elif sort_by == "suggested":
+        items.sort(key=lambda x: (not x["suggested"], -x["size_bytes"], x["name"].lower()))
+    else:
+        items.sort(key=lambda x: (-x["size_bytes"], not x["is_dir"], x["name"].lower()))
+
+    for i, it in enumerate(items, 1):
+        it["id"] = i
+
+    return items, None
+
+
+def delete_explorer_paths(items):
+    """Safely deletes selected non-protected, non-critical explorer items."""
+    deleted = 0
+    reclaimed = 0
+    skipped = []
+    errors = []
+
+    for it in items:
+        path = it.get("path", "")
+        if is_protected(path):
+            skipped.append((path, "Protected by Vault"))
+            continue
+        if is_explorer_critical_path(path):
+            skipped.append((path, "Critical System Path"))
+            continue
+        try:
+            sz = int(it.get("size_bytes", 0))
+            if os.path.islink(path):
+                os.unlink(path)
+            elif os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+            else:
+                continue
+            deleted += 1
+            reclaimed += sz
+        except Exception as e:
+            errors.append((path, str(e)))
+
+    return deleted, reclaimed, skipped, errors
+
+
+def _parse_num_selection(raw_expr, valid_ids):
+    """Parses space/comma numbers and inclusive ranges (e.g. '1 3 5-7')."""
+    chosen = []
+    for tok in raw_expr.replace(",", " ").split():
+        if "-" in tok:
+            parts = tok.split("-", 1)
+            if parts[0].isdigit() and parts[1].isdigit():
+                a, b = int(parts[0]), int(parts[1])
+                lo, hi = min(a, b), max(a, b)
+                for n in range(lo, hi + 1):
+                    if n in valid_ids and n not in chosen:
+                        chosen.append(n)
+        elif tok.isdigit():
+            n = int(tok)
+            if n in valid_ids and n not in chosen:
+                chosen.append(n)
+    return chosen
+
+
+def interactive_explorer(start_path=None):
+    """Interactive Project & Folder Explorer supporting Termux Home and Proot-Distro Ubuntu."""
+    roots = discover_explorer_roots()
+    if start_path:
+        current_path = os.path.abspath(os.path.expanduser(start_path))
+        if not os.path.isdir(current_path):
+            current_path = roots[0]["path"] if roots else HOME_DIR
+    else:
+        current_path = roots[0]["path"] if roots else HOME_DIR
+
+    show_hidden = False
+    sort_modes = ["size", "suggested", "age", "name"]
+    sort_idx = 0
+    page = 1
+    page_size = 15
+    selected_paths = set()
+    needs_scan = True
+    items = []
+    scan_err = None
+    flash_msg = ""
+
+    while True:
+        cols = get_term_cols()
+        if needs_scan:
+            animate_safe("SCANNING", f"Indexing {os.path.basename(current_path) or current_path}...", duration=0.35)
+            items, scan_err = scan_explorer_dir(
+                current_path, show_hidden=show_hidden, sort_by=sort_modes[sort_idx]
+            )
+            needs_scan = False
+
+        clear_screen()
+        print_large_header()
+        render_hud_box("PROJECT EXPLORER")
+
+        # Location & mode header
+        path_disp = current_path
+        max_p = max(16, cols - 24)
+        if len(path_disp) > max_p:
+            path_disp = "..." + path_disp[-(max_p - 3) :]
+        print_section_h2(f"PROJECT EXPLORER: {path_disp}", color=NEON_YELLOW)
+
+        hid_tag = f"{NEON_GREEN}ON{C_RESET}" if show_hidden else f"{TEXT_MUTED}OFF{C_RESET}"
+        sort_tag = f"{NEON_CYAN}{sort_modes[sort_idx].upper()}{C_RESET}"
+        sug_count = sum(1 for it in items if it["suggested"])
+        print(
+            f" {TEXT_MUTED}Sort:{C_RESET} {sort_tag}  {TEXT_MUTED}Hidden:{C_RESET} {hid_tag}  "
+            f"{TEXT_MUTED}Suggested Old/Junk:{C_RESET} {NEON_PINK}{sug_count}{C_RESET}"
+        )
+
+        if scan_err:
+            print(f"\n {NEON_RED}✗ Cannot read directory: {scan_err}{C_RESET}")
+        elif not items:
+            print(f"\n {TEXT_MUTED}(Directory is empty — press '..' to go up or 'h' for hidden){C_RESET}")
+
+        total_pages = max(1, (len(items) + page_size - 1) // page_size)
+        page = max(1, min(page, total_pages))
+        start_i = (page - 1) * page_size
+        view_items = items[start_i : start_i + page_size]
+
+        print()
+        name_w = max(16, cols - 30) if cols < 70 else max(24, cols - 46)
+        for it in view_items:
+            is_sel = it["path"] in selected_paths
+            if it["critical"]:
+                box = f"{TEXT_MUTED}[🔒]{C_RESET}"
+            elif it["protected"]:
+                box = f"{NEON_GREEN}[🛡️]{C_RESET}"
+            elif is_sel:
+                box = f"{NEON_RED}{C_BOLD}[X]{C_RESET}"
+            else:
+                box = f"{NEON_GREEN}[ ]{C_RESET}"
+
+            icon = "🔗" if it["is_link"] else ("📁" if it["is_dir"] else "📄")
+            dname = it["name"] + ("/" if it["is_dir"] else "")
+            if len(dname) > name_w:
+                dname = dname[: name_w - 1] + "…"
+
+            sz_color = (
+                NEON_RED
+                if it["size_bytes"] >= 100 * 1024 * 1024
+                else (NEON_YELLOW if it["size_bytes"] >= 10 * 1024 * 1024 else NEON_BLUE)
+            )
+            tag = ""
+            if it["protected"]:
+                tag = f" {NEON_GREEN}[VAULT]{C_RESET}"
+            elif it["critical"]:
+                tag = f" {TEXT_MUTED}[SYS]{C_RESET}"
+            elif it["suggested"]:
+                tag = f" {NEON_PINK}💡 {it['reason']}{C_RESET}"
+
+            row_main = (
+                f" {box} {it['id']:2d}. {icon} {BRIGHT_WHITE}{dname:<{name_w}}{C_RESET} "
+                f"{sz_color}{it['size_str']:>8}{C_RESET} {TEXT_MUTED}{it['age_str']:>4}{C_RESET}"
+            )
+            if cols >= 80:
+                print(f"{row_main}{tag}")
+            else:
+                print(row_main)
+                if tag:
+                    print(f"       {tag.strip()}")
+
+        sel_items = [it for it in items if it["path"] in selected_paths]
+        sel_bytes = sum(it["size_bytes"] for it in sel_items)
+        print("\n" + "─" * cols)
+        print(
+            f" {BRIGHT_WHITE}Selected:{C_RESET} {NEON_RED}{len(sel_items)}{C_RESET} "
+            f"| {BRIGHT_WHITE}Reclaim:{C_RESET} {NEON_GREEN}{C_BOLD}{human_size(sel_bytes)}{C_RESET} "
+            f"| {TEXT_MUTED}Page {page}/{total_pages} ({len(items)} items){C_RESET}"
+        )
+
+        if flash_msg:
+            print(f" {flash_msg}")
+            flash_msg = ""
+
+        # Compact Neon Action Footer
+        nav_title = "═ EXPLORER CONTROLS "
+        fill_nav = max(0, cols - 2 - visible_len(nav_title))
+        print(f"\n{NEON_CYAN}╔{nav_title}" + "═" * fill_nav + f"╗{C_RESET}")
+        print(
+            make_box_row(
+                f"{NEON_YELLOW}[#]{C_RESET} Toggle   {NEON_CYAN}[o #]{C_RESET} Open Dir  {NEON_CYAN}[..]{C_RESET} Parent",
+                border_color=NEON_CYAN,
+                cols=cols,
+            )
+        )
+        print(
+            make_box_row(
+                f"{NEON_PINK}[s]{C_RESET} Suggest Old/Junk  {NEON_GREEN}[a/n]{C_RESET} All/None",
+                border_color=NEON_CYAN,
+                cols=cols,
+            )
+        )
+        print(
+            make_box_row(
+                f"{NEON_CYAN}[u]{C_RESET} Ubuntu Proot {NEON_CYAN}[t]{C_RESET} Switch Root {NEON_YELLOW}[h]{C_RESET} Hid",
+                border_color=NEON_CYAN,
+                cols=cols,
+            )
+        )
+        print(
+            make_box_row(
+                f"{NEON_RED}[c]{C_RESET} DELETE SELECTED  {NEON_GREEN}[p]{C_RESET} Protect Vault",
+                border_color=NEON_CYAN,
+                cols=cols,
+            )
+        )
+        print(
+            make_box_row(
+                f"{NEON_BLUE}[< />]{C_RESET} Page {NEON_PURPLE}[m]{C_RESET} Sort {NEON_CYAN}[f]{C_RESET} Scan {NEON_RED}[b]{C_RESET} Back",
+                border_color=NEON_CYAN,
+                cols=cols,
+            )
+        )
+        print(f"{NEON_CYAN}╚" + "═" * (cols - 2) + f"╝{C_RESET}")
+
+        try:
+            raw = input(
+                f"\n{BG_CHARCOAL}{C_BOLD}{NEON_CYAN} Explorer ❯ {C_RESET}"
+            ).strip()
+        except (KeyboardInterrupt, EOFError):
+            break
+
+        if not raw:
+            continue
+
+        low = raw.lower()
+
+        if low in ("b", "q", "back", "exit", "quit"):
+            break
+
+        if low == "f":
+            needs_scan = True
+            continue
+
+        if low == "h":
+            show_hidden = not show_hidden
+            page = 1
+            needs_scan = True
+            continue
+
+        if low == "m":
+            sort_idx = (sort_idx + 1) % len(sort_modes)
+            page = 1
+            needs_scan = True
+            continue
+
+        if low in (">", ".", "next"):
+            if page < total_pages:
+                page += 1
+            continue
+
+        if low in ("<", ",", "prev"):
+            if page > 1:
+                page -= 1
+            continue
+
+        if low in ("..", "up"):
+            parent = os.path.dirname(current_path)
+            if parent and parent != current_path:
+                current_path = parent
+                page = 1
+                selected_paths.clear()
+                needs_scan = True
+            continue
+
+        if low == "n":
+            selected_paths.clear()
+            continue
+
+        if low == "a":
+            for it in items:
+                if not it["protected"] and not it["critical"]:
+                    selected_paths.add(it["path"])
+            continue
+
+        if low == "s":
+            sug_paths = [it["path"] for it in items if it["suggested"]]
+            if not sug_paths:
+                flash_msg = f"{NEON_YELLOW}No old or junk folders detected in this directory.{C_RESET}"
+            elif all(p in selected_paths for p in sug_paths):
+                for p in sug_paths:
+                    selected_paths.discard(p)
+                flash_msg = f"{TEXT_MUTED}Cleared suggested folder selection.{C_RESET}"
+            else:
+                for p in sug_paths:
+                    selected_paths.add(p)
+                flash_msg = f"{NEON_PINK}Selected {len(sug_paths)} suggested old/junk item(s). Review before pressing [c].{C_RESET}"
+            continue
+
+        if low == "u":
+            roots = discover_explorer_roots()
+            ubuntu_targets = [r for r in roots if "ubuntu" in r["key"].lower()]
+            if ubuntu_targets:
+                current_path = ubuntu_targets[0]["path"]
+                page = 1
+                selected_paths.clear()
+                needs_scan = True
+            else:
+                flash_msg = f"{NEON_YELLOW}Proot-Distro Ubuntu root not found on this system.{C_RESET}"
+            continue
+
+        if low == "t":
+            roots = discover_explorer_roots()
+            if not roots:
+                continue
+            if len(roots) <= 2:
+                idx = 0
+                for ri, r in enumerate(roots):
+                    if r["path"] == current_path:
+                        idx = (ri + 1) % len(roots)
+                        break
+                current_path = roots[idx]["path"]
+                page = 1
+                selected_paths.clear()
+                needs_scan = True
+            else:
+                print(f"\n{NEON_CYAN}╔═ SWITCH EXPLORER ROOT ═══════════════════╗{C_RESET}")
+                for ri, r in enumerate(roots, 1):
+                    mark = f"{NEON_GREEN}●{C_RESET}" if r["path"] == current_path else " "
+                    print(f"  [{ri}] {mark} {BRIGHT_WHITE}{r['label']}{C_RESET} {TEXT_MUTED}({r['path']}){C_RESET}")
+                try:
+                    rc = input(f" {NEON_CYAN}Select root [1-{len(roots)}]: {C_RESET}").strip()
+                    if rc.isdigit() and 1 <= int(rc) <= len(roots):
+                        current_path = roots[int(rc) - 1]["path"]
+                        page = 1
+                        selected_paths.clear()
+                        needs_scan = True
+                except (KeyboardInterrupt, EOFError):
+                    pass
+            continue
+
+        # Open / navigate into a numbered folder or path ('o 2', 'cd 2', '>2', 'cd /path')
+        open_match = re.match(r"^(?:o|open|cd|>)\s*(.+)$", raw, flags=re.IGNORECASE)
+        if open_match:
+            arg = open_match.group(1).strip()
+            if arg.isdigit():
+                idx_num = int(arg)
+                match_it = next((it for it in items if it["id"] == idx_num), None)
+                if match_it and match_it["is_dir"]:
+                    current_path = match_it["path"]
+                    page = 1
+                    selected_paths.clear()
+                    needs_scan = True
+                else:
+                    flash_msg = f"{NEON_YELLOW}Item #{idx_num} is not an openable folder.{C_RESET}"
+            else:
+                cand = os.path.abspath(
+                    os.path.expanduser(arg) if arg.startswith("~") or os.path.isabs(arg) else os.path.join(current_path, arg)
+                )
+                if os.path.isdir(cand):
+                    current_path = cand
+                    page = 1
+                    selected_paths.clear()
+                    needs_scan = True
+                else:
+                    flash_msg = f"{NEON_RED}Directory not found: {arg}{C_RESET}"
+            continue
+
+        if low == "p":
+            if not sel_items:
+                flash_msg = f"{NEON_YELLOW}Select folders with [#] first before shielding.{C_RESET}"
+                continue
+            added = 0
+            for it in sel_items:
+                ok, _ = add_to_vault(it["name"], it["path"], "Explorer Shield")
+                if ok:
+                    added += 1
+            selected_paths.clear()
+            needs_scan = True
+            flash_msg = f"{NEON_GREEN}✓ Added {added} folder(s) to Preservation Vault.{C_RESET}"
+            continue
+
+        if low in ("c", "del", "delete", "rm"):
+            if not sel_items:
+                flash_msg = f"{NEON_YELLOW}No items selected. Use [#] or [s] to select folders first.{C_RESET}"
+                continue
+
+            clear_screen()
+            print_large_header()
+            print_section_h2("⚠️  CONFIRM FOLDER / PROJECT DELETION  ⚠️", color=NEON_RED)
+            print(
+                f"\n {C_BOLD}{NEON_RED}▶ ITEMS TO PERMANENTLY DELETE ({human_size(sel_bytes)}):{C_RESET}"
+            )
+            for it in sel_items:
+                kind = "DIR " if it["is_dir"] else "FILE"
+                print(
+                    f"   • [{kind}] {BRIGHT_WHITE}{it['name']}{C_RESET} "
+                    f"{NEON_YELLOW}({it['size_str']}, {it['age_str']}){C_RESET}"
+                )
+                print(f"     {TEXT_MUTED}{it['path']}{C_RESET}")
+
+            print(
+                f"\n {BADGE_RED} IRREVERSIBLE {C_RESET} "
+                f"{C_BOLD}{BRIGHT_WHITE}Type 'yes' to delete {len(sel_items)} item(s) (y/N): {C_RESET}",
+                end="",
+            )
+            try:
+                conf = input().strip().lower()
+            except (KeyboardInterrupt, EOFError):
+                conf = "n"
+
+            if conf not in ("y", "yes"):
+                flash_msg = f"{NEON_BLUE}Deletion cancelled. Nothing was touched.{C_RESET}"
+                continue
+
+            animate_delete(f"Removing {len(sel_items)} selected item(s)...", duration=0.6)
+            deleted_cnt, reclaimed_b, skipped, errors = delete_explorer_paths(sel_items)
+            selected_paths.clear()
+            needs_scan = True
+            msg_parts = [f"{NEON_GREEN}✓ Deleted {deleted_cnt} item(s), freed {human_size(reclaimed_b)}{C_RESET}"]
+            if skipped:
+                msg_parts.append(f"{NEON_YELLOW}({len(skipped)} skipped by safety){C_RESET}")
+            if errors:
+                msg_parts.append(f"{NEON_RED}({len(errors)} error(s)){C_RESET}")
+            flash_msg = " ".join(msg_parts)
+            continue
+
+        # Number / range selection toggle
+        id_map = {it["id"]: it for it in items}
+        toggled_ids = _parse_num_selection(raw, id_map)
+        if toggled_ids:
+            blocked_names = []
+            for tid in toggled_ids:
+                it = id_map[tid]
+                if it["protected"] or it["critical"]:
+                    blocked_names.append(it["name"])
+                    continue
+                if it["path"] in selected_paths:
+                    selected_paths.remove(it["path"])
+                else:
+                    selected_paths.add(it["path"])
+            if blocked_names:
+                flash_msg = f"{NEON_GREEN}🛡️ Protected/System blocked: {', '.join(blocked_names[:3])}{C_RESET}"
+        else:
+            flash_msg = f"{NEON_YELLOW}Unknown command '{raw}'. Try [#], [o #], [s], [u], [t], [c], [b].{C_RESET}"
+
+
+def cli_explorer(target=None):
+    """CLI entrypoint wrapper for Project Explorer ('sentinel explorer [termux|ubuntu|path]')."""
+    start_path = None
+    if target:
+        t_low = target.lower().strip()
+        roots = discover_explorer_roots()
+        if t_low in ("ubuntu", "proot", "linux", "distro"):
+            match = next((r for r in roots if "ubuntu" in r["key"].lower()), None)
+            if match:
+                start_path = match["path"]
+            elif len(roots) > 1:
+                start_path = roots[1]["path"]
+        elif t_low in ("termux", "home", "~"):
+            start_path = HOME_DIR
+        else:
+            start_path = target
+    interactive_explorer(start_path=start_path)
 
 
 def cli_offload(target_path, remote_folder="Offloaded"):
@@ -5241,6 +6002,7 @@ def interactive_ai_chat():
                 ("/status", "Display live system telemetry HUD"),
                 ("/model", "Switch AI provider, model or update API key"),
                 ("/inspect", "Audit hardware & recommend offline Ollama models"),
+                ("/explorer [dir]", "Browse & delete old/unwanted project folders"),
                 ("/clean", "Execute safe cache purge directly"),
                 ("/hunt [MB]", "Scan bloat directories (default: 100MB)"),
                 ("/doctor", "Run system diagnostic health check"),
@@ -5441,6 +6203,13 @@ def interactive_ai_chat():
         if lower in ("/inspect", "/hardware", "/hw"):
             render_hardware_inspection_view()
             cfg = load_ai_config()
+            continue
+
+        if lower.startswith("/explorer") or lower.startswith("/explore"):
+            parts = user_input.split(maxsplit=1)
+            target_dir = parts[1].strip() if len(parts) > 1 else None
+            cli_explorer(target=target_dir)
+            print()
             continue
 
         if lower == "/clean":
@@ -5883,6 +6652,7 @@ def cli_help():
         ("sentinel cloud -s", "Start Background Sync"),
         ("sentinel hunt", "Scan Bloat Dirs >100M"),
         ("sentinel hunt [MB]", "Custom Bloat Threshold"),
+        ("sentinel explorer", "Browse & Delete Folders"),
         ("sentinel offload <path>", "Move Dir to Cloud"),
         ("sentinel auto-clean", "Headless Auto Prune"),
         ("sentinel doctor", "System Health Check"),
@@ -5961,6 +6731,9 @@ def cli_entrypoint():
             elif os.path.exists(arg):
                 scan_path = arg
         cli_hunt(threshold_mb=threshold_mb, scan_path=scan_path)
+    elif cmd in ("explorer", "explore", "exp", "browse"):
+        target = sys.argv[2] if len(sys.argv) > 2 else None
+        cli_explorer(target=target)
     elif cmd in ("offload", "archive-cloud"):
         if len(sys.argv) < 3:
             print(f"{NEON_RED}Usage: sentinel offload <path> [remote_folder]{C_RESET}")

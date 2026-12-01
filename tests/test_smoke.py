@@ -539,3 +539,115 @@ def test_persistent_session_lifecycle(tmp_path, monkeypatch):
     assert ok is True
     assert switched["title"] == "System Optimization Session"
     assert len(switched["history"]) == 2
+
+
+def test_explorer_critical_path_and_whatsapp_safety(tmp_path):
+    """Verify Explorer blocks critical OS/Vault/WhatsApp paths while allowing normal project folders."""
+    assert Termux_Sentinel.is_explorer_critical_path("/") is True
+    assert Termux_Sentinel.is_explorer_critical_path(Termux_Sentinel.HOME_DIR) is True
+    assert Termux_Sentinel.is_explorer_critical_path(Termux_Sentinel.VAULT_DIR) is True
+    assert Termux_Sentinel.is_explorer_critical_path("/sdcard/WhatsApp/Media") is True
+    assert Termux_Sentinel.is_explorer_critical_path(
+        "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/etc"
+    ) is True
+
+    proj = tmp_path / "old_test_project"
+    proj.mkdir()
+    assert Termux_Sentinel.is_explorer_critical_path(str(proj)) is False
+
+    ubuntu_proj = (
+        "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/root/old_app"
+    )
+    assert Termux_Sentinel.is_explorer_critical_path(ubuntu_proj) is False
+
+
+def test_explorer_scan_suggests_and_protects(tmp_path, monkeypatch):
+    """Verify scan_explorer_dir identifies old/junk project folders and respects Vault protection."""
+    vault_file = tmp_path / "vault.json"
+    monkeypatch.setattr(Termux_Sentinel, "VAULT_DIR", str(tmp_path))
+    monkeypatch.setattr(Termux_Sentinel, "VAULT_FILE", str(vault_file))
+    Termux_Sentinel.save_vault(list(Termux_Sentinel.DEFAULT_VAULT_ITEMS))
+
+    scan_root = tmp_path / "workspace"
+    scan_root.mkdir()
+
+    # 1. Junk deps dir
+    nm = scan_root / "node_modules"
+    nm.mkdir()
+    (nm / "pkg.js").write_text("console.log(1)", encoding="utf-8")
+
+    # 2. Protected dir matching Vault keyword
+    imp = scan_root / "Important_Documents"
+    imp.mkdir()
+    (imp / "notes.txt").write_text("secret notes", encoding="utf-8")
+
+    # 3. Normal recent project dir
+    cur = scan_root / "active_app"
+    cur.mkdir()
+    (cur / "main.py").write_text("print('hi')", encoding="utf-8")
+
+    # 4. Old project folder (backdate mtime by 45 days)
+    old_proj = scan_root / "legacy_bot"
+    old_proj.mkdir()
+    (old_proj / "bot.py").write_text("print('legacy')", encoding="utf-8")
+    old_ts = Termux_Sentinel.time.time() - (45 * 86400)
+    Termux_Sentinel.os.utime(old_proj, (old_ts, old_ts))
+
+    items, err = Termux_Sentinel.scan_explorer_dir(str(scan_root), show_hidden=False, sort_by="size")
+    assert err is None
+    by_name = {it["name"]: it for it in items}
+
+    assert by_name["node_modules"]["suggested"] is True
+    assert by_name["node_modules"]["reason"] == "DEPS/BUILD"
+    assert by_name["Important_Documents"]["protected"] is True
+    assert by_name["Important_Documents"]["suggested"] is False
+    assert by_name["active_app"]["suggested"] is False
+    assert by_name["legacy_bot"]["suggested"] is True
+    assert "OLD" in by_name["legacy_bot"]["reason"]
+
+
+def test_explorer_safe_deletion_and_symlink_safety(tmp_path):
+    """Verify delete_explorer_paths removes project folders and unlinks symlinks safely without touching target."""
+    real_target = tmp_path / "keep_real_data"
+    real_target.mkdir()
+    kept_file = real_target / "precious.txt"
+    kept_file.write_text("do not delete", encoding="utf-8")
+
+    trash_proj = tmp_path / "unwanted_proj"
+    trash_proj.mkdir()
+    (trash_proj / "junk.txt").write_text("trash", encoding="utf-8")
+
+    link_dir = tmp_path / "symlink_to_real"
+    link_dir.symlink_to(real_target, target_is_directory=True)
+
+    prot_dir = tmp_path / "Important_Documents"
+    prot_dir.mkdir()
+
+    items, _ = Termux_Sentinel.scan_explorer_dir(str(tmp_path), show_hidden=False)
+    to_del = [
+        it for it in items if it["name"] in ("unwanted_proj", "symlink_to_real", "Important_Documents")
+    ]
+    deleted, _reclaimed, skipped, errors = Termux_Sentinel.delete_explorer_paths(to_del)
+
+    assert errors == []
+    assert deleted == 2  # unwanted_proj + symlink itself
+    assert not trash_proj.exists()
+    assert not link_dir.exists()
+    assert kept_file.exists()  # Symlink target data MUST remain intact!
+    assert prot_dir.exists()  # Vault item skipped!
+    assert len(skipped) == 1
+
+
+def test_interactive_explorer_tui_flow(tmp_path, monkeypatch, capsys):
+    """Verify interactive_explorer renders, selects suggested folder, deletes it on confirmation, and exits cleanly."""
+    junk = tmp_path / "node_modules"
+    junk.mkdir()
+    (junk / "a.js").write_text("x", encoding="utf-8")
+
+    inputs = iter(["s", "c", "yes", "b"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    Termux_Sentinel.interactive_explorer(start_path=str(tmp_path))
+    out = capsys.readouterr().out
+
+    assert "PROJECT EXPLORER" in out
+    assert not junk.exists()

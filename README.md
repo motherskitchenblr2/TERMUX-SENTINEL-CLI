@@ -113,6 +113,8 @@ sentinel offload <dir> # Move heavy directory to Google Drive & reclaim local sp
 sentinel update        # Upgrade pkg, apt, pip, and global npm packages
 
 # 🔍 Bloat Hunter & Automated Maintenance
+sentinel explorer      # Interactive Project Explorer (Termux + Proot Ubuntu)
+sentinel explorer ubuntu # Jump straight to Proot-Distro Ubuntu /root Explorer
 sentinel hunt          # Deep scan directories eating >100 MB (npm, venv, cache)
 sentinel hunt 500      # Custom threshold bloat hunt (e.g. >500 MB)
 sentinel auto-clean    # Headless cron/widget auto-pruner with audit logging
@@ -150,6 +152,7 @@ When running `sentinel` without arguments, navigate using single keystrokes:
 | **`[m]`** | **Apps Manager** | Inspect and uninstall developer tools and agentic CLIs |
 | **`[s]`** | **Bot Detective** | Audit rogue scripts and terminate silent daemons |
 | **`[d]`** | **Doctor & Heal** | Diagnose and repair broken packages, corrupt caches & stale locks |
+| **`[e]`** | **Project Explorer** | Browse, filter, select & delete old folders in Termux & Ubuntu |
 | **`[i]`** | **AI Chat Studio** | Launch interactive multi-turn AI Studio with slash commands |
 | **`[g]`** | **Toggle AI Agent** | Switch between Autonomous Agentic AI and Manual Mode |
 | **`[x]`** | **AI Advisor** | Run AI system telemetry analysis & optimization plan |
@@ -204,6 +207,7 @@ Conversations are saved to disk in `~/.config/termux_sentinel/sessions/`. Contex
 - `/status` — Render real-time system telemetry HUD (storage, RAM, shields, active daemons).
 - `/model` — Switch AI provider, choose local/cloud model, or update API credentials.
 - `/inspect` — Audit hardware capacity and get offline Ollama model recommendations.
+- `/explorer [dir]` — Launch interactive Project Explorer for Termux Home & Proot Ubuntu.
 - `/clean` — Execute safe cache purge directly from chat.
 - `/hunt [MB]` — Run bloat directory hunter (default: 100MB).
 - `/doctor` — Run diagnostic health check.
