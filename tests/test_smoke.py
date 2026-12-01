@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+
 import setup_gdrive_credentials
 import Termux_Sentinel
 
@@ -21,11 +22,17 @@ def isolate_sentinel_user_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(Termux_Sentinel, "VAULT_DIR", str(cfg_dir))
     monkeypatch.setattr(Termux_Sentinel, "VAULT_FILE", str(cfg_dir / "vault.json"))
     monkeypatch.setattr(Termux_Sentinel, "CRASH_LOG_FILE", str(cfg_dir / "crash.log"))
-    monkeypatch.setattr(Termux_Sentinel, "AI_CONFIG_FILE", str(cfg_dir / "ai_config.json"))
-    monkeypatch.setattr(Termux_Sentinel, "TRANSCRIPTS_DIR", str(cfg_dir / "transcripts"))
+    monkeypatch.setattr(
+        Termux_Sentinel, "AI_CONFIG_FILE", str(cfg_dir / "ai_config.json")
+    )
+    monkeypatch.setattr(
+        Termux_Sentinel, "TRANSCRIPTS_DIR", str(cfg_dir / "transcripts")
+    )
     monkeypatch.setattr(Termux_Sentinel, "SESSIONS_DIR", str(sessions_dir))
     monkeypatch.setattr(
-        Termux_Sentinel, "ACTIVE_SESSION_FILE", str(sessions_dir / "active_session.json")
+        Termux_Sentinel,
+        "ACTIVE_SESSION_FILE",
+        str(sessions_dir / "active_session.json"),
     )
 
 
@@ -738,7 +745,9 @@ def test_gemini_uses_header_not_query_param(monkeypatch):
         )
 
     monkeypatch.setattr(Termux_Sentinel.urllib.request, "urlopen", fake_urlopen)
-    ok, _err, models = Termux_Sentinel.validate_and_sync_models("gemini", "GEM_SECRET_123")
+    ok, _err, models = Termux_Sentinel.validate_and_sync_models(
+        "gemini", "GEM_SECRET_123"
+    )
     assert ok is True
     assert "gemini-2.5-flash" in models
     assert "?key=" not in captured["url"]

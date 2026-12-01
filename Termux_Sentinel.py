@@ -2374,7 +2374,9 @@ def install_optional_dependency(dep_name: str) -> bool:
                     with urllib.request.urlopen(req, timeout=15.0) as resp:
                         script_data = resp.read().decode("utf-8")
                     if not script_data.lstrip().startswith("#!"):
-                        print(f"{NEON_RED}Downloaded installer failed validation (missing shebang).{C_RESET}")
+                        print(
+                            f"{NEON_RED}Downloaded installer failed validation (missing shebang).{C_RESET}"
+                        )
                         return False
                     with tempfile.NamedTemporaryFile(
                         "w", suffix=".sh", delete=False, encoding="utf-8"
@@ -4363,7 +4365,11 @@ def cli_offload(target_path, remote_folder="Offloaded"):
         return
 
     clean_remote_folder = (remote_folder or "Offloaded").strip().strip("/")
-    if not clean_remote_folder or ".." in clean_remote_folder.split("/") or ":" in clean_remote_folder:
+    if (
+        not clean_remote_folder
+        or ".." in clean_remote_folder.split("/")
+        or ":" in clean_remote_folder
+    ):
         print(f"{NEON_RED}Error: Invalid remote folder path: {remote_folder}{C_RESET}")
         return
 
