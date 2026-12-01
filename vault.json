@@ -38,5 +38,13 @@
     "type": "Cloud Target",
     "locked": true,
     "date_added": "Default Core Shield"
+  },
+  {
+    "id": 6,
+    "name": "Desktop & Work Files",
+    "pattern": "Desktop",
+    "type": "Desktop Scope",
+    "locked": true,
+    "date_added": "Default Core Shield"
   }
 ]

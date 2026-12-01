@@ -83,6 +83,8 @@ def main():
 
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         cfg.write(f)
+    if os.name != "nt" and hasattr(os, "chmod"):
+        os.chmod(CONFIG_PATH, 0o600)
 
     print(
         "[✓] Successfully updated ~/.config/rclone/rclone.conf with your OAuth Client credentials!"

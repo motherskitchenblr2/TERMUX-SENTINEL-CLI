@@ -167,7 +167,14 @@ if [ -z "$OLLAMA_BIN" ]; then
 		if [ "$IS_TERMUX" = true ]; then
 			pkg install -y ollama || echo "Notice: If ollama is unavailable in standard Termux pkg, use cloud AI providers."
 		elif command -v curl >/dev/null 2>&1; then
-			curl -fsSL https://ollama.com/install.sh | sh || true
+			OLLAMA_TMP="$(mktemp "${TMPDIR:-/tmp}/ollama-install.XXXXXX.sh")"
+			trap 'rm -f "$OLLAMA_TMP"' EXIT
+			if curl --proto '=https' --tlsv1.2 -fsSL https://ollama.com/install.sh -o "$OLLAMA_TMP" && head -n1 "$OLLAMA_TMP" | grep -q '^#!'; then
+				sh "$OLLAMA_TMP" || true
+			else
+				echo "⚠️  Skipped Ollama installer: failed HTTPS download or script header check." >&2
+			fi
+			rm -f "$OLLAMA_TMP"
 		fi
 	else
 		echo "   ℹ️  Skipped Ollama. Cloud AI models remain 100% available via 'sentinel ai setup'."

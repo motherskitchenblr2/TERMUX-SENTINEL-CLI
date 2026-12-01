@@ -43,7 +43,7 @@ jobs:
         run: autoflake --in-place --remove-all-unused-imports --remove-unused-variables -r . || true
 
       - name: pyupgrade
-        run: pyupgrade --py310-plus $(find . -name '*.py') || true
+        run: pyupgrade --py39-plus $(find . -name '*.py') || true
 
       - name: Check remote sync before commit
         id: sync_check

@@ -16,12 +16,12 @@ import shutil
 import signal
 import subprocess  # nosec B404
 import sys
+import tempfile
 import textwrap
 import time
 import traceback
 import unicodedata
 import urllib.error
-import urllib.parse
 import urllib.request
 
 # ==============================================================================
@@ -758,6 +758,15 @@ def load_active_session():
     return create_new_session()
 
 
+def _restrict_file_permissions(path):
+    """Enforces 0o600 permissions on sensitive config/session files on POSIX systems."""
+    if not IS_WINDOWS and hasattr(os, "chmod") and path and os.path.exists(path):
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
 def save_active_session(session_data):
     """Saves session atomically both as active_session.json and archived under its session_id."""
     init_sessions_dir()
@@ -770,25 +779,17 @@ def save_active_session(session_data):
     )
     archive_f = os.path.join(SESSIONS_DIR, f"{sess_id}.json")
 
-    try:
-        tmp_active = ACTIVE_SESSION_FILE + f".tmp.{os.getpid()}"
-        with open(tmp_active, "w", encoding="utf-8") as f:
-            json.dump(session_data, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_active, ACTIVE_SESSION_FILE)
-    except Exception:
-        pass
-
-    try:
-        tmp_archive = archive_f + f".tmp.{os.getpid()}"
-        with open(tmp_archive, "w", encoding="utf-8") as f:
-            json.dump(session_data, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_archive, archive_f)
-    except Exception:
-        pass
+    for target_file in (ACTIVE_SESSION_FILE, archive_f):
+        try:
+            tmp_file = target_file + f".tmp.{os.getpid()}"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(session_data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_file, target_file)
+            _restrict_file_permissions(target_file)
+        except OSError:
+            pass
 
 
 def list_saved_sessions():
@@ -890,12 +891,8 @@ def save_ai_config(cfg):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_f, AI_CONFIG_FILE)
-        if not IS_WINDOWS and hasattr(os, "chmod"):
-            try:
-                os.chmod(AI_CONFIG_FILE, 0o600)
-            except OSError:
-                pass
-    except Exception:
+        _restrict_file_permissions(AI_CONFIG_FILE)
+    except OSError:
         pass
 
 
@@ -2350,39 +2347,51 @@ def install_optional_dependency(dep_name: str) -> bool:
         ]
     else:
         # Linux / macOS
+        sudo_prefix = (
+            ["sudo"]
+            if hasattr(os, "geteuid") and os.geteuid() != 0 and shutil.which("sudo")
+            else []
+        )
         if dep_name == "rclone":
             if shutil.which("apt-get"):
-                sudo_prefix = (
-                    ["sudo"]
-                    if hasattr(os, "geteuid")
-                    and os.geteuid() != 0
-                    and shutil.which("sudo")
-                    else []
-                )
                 cmd = sudo_prefix + ["apt-get", "install", "-y", "rclone"]
             elif shutil.which("dnf"):
-                sudo_prefix = (
-                    ["sudo"]
-                    if hasattr(os, "geteuid")
-                    and os.geteuid() != 0
-                    and shutil.which("sudo")
-                    else []
-                )
                 cmd = sudo_prefix + ["dnf", "install", "-y", "rclone"]
             elif shutil.which("pacman"):
-                sudo_prefix = (
-                    ["sudo"]
-                    if hasattr(os, "geteuid")
-                    and os.geteuid() != 0
-                    and shutil.which("sudo")
-                    else []
-                )
                 cmd = sudo_prefix + ["pacman", "-S", "--noconfirm", "rclone"]
             elif shutil.which("brew"):
                 cmd = ["brew", "install", "rclone"]
         elif dep_name == "ollama":
-            if shutil.which("curl"):
-                cmd = ["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"]
+            if shutil.which("brew"):
+                cmd = ["brew", "install", "ollama"]
+            else:
+                tmp_script = None
+                try:
+                    req = urllib.request.Request(
+                        "https://ollama.com/install.sh",
+                        headers={"User-Agent": "TermuxSentinel/2.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=15.0) as resp:
+                        script_data = resp.read().decode("utf-8")
+                    if not script_data.lstrip().startswith("#!"):
+                        print(f"{NEON_RED}Downloaded installer failed validation (missing shebang).{C_RESET}")
+                        return False
+                    with tempfile.NamedTemporaryFile(
+                        "w", suffix=".sh", delete=False, encoding="utf-8"
+                    ) as tf:
+                        tf.write(script_data)
+                        tmp_script = tf.name
+                    res = subprocess.run(["sh", tmp_script], check=False)  # nosec B603
+                    return res.returncode == 0 or bool(shutil.which("ollama"))
+                except Exception as e:
+                    print(f"\n{NEON_RED}Failed to install ollama: {e}{C_RESET}")
+                    return False
+                finally:
+                    if tmp_script and os.path.exists(tmp_script):
+                        try:
+                            os.unlink(tmp_script)
+                        except OSError:
+                            pass
 
     if not cmd:
         print(
@@ -2971,6 +2980,7 @@ def execute_actions(
 # MAIN EVENT LOOP
 # ==============================================================================
 def main():
+    install_self_healing_hooks()
     animate_boot_glow()
 
     clean_targets = define_cleaning_targets()
@@ -4352,6 +4362,11 @@ def cli_offload(target_path, remote_folder="Offloaded"):
         print(f"{NEON_RED}Error: Path does not exist: {target_abs}{C_RESET}")
         return
 
+    clean_remote_folder = (remote_folder or "Offloaded").strip().strip("/")
+    if not clean_remote_folder or ".." in clean_remote_folder.split("/") or ":" in clean_remote_folder:
+        print(f"{NEON_RED}Error: Invalid remote folder path: {remote_folder}{C_RESET}")
+        return
+
     if is_protected(target_abs):
         print(
             f"{NEON_RED}Protected by Vault! Refusing to offload: {target_abs}{C_RESET}"
@@ -4395,7 +4410,7 @@ def cli_offload(target_path, remote_folder="Offloaded"):
         pass
 
     remote_name = "gdrive" if "gdrive:" in remotes_out else "remote_gdrive"
-    remote_dest = f"{remote_name}:{remote_folder}/{os.path.basename(target_abs)}"
+    remote_dest = f"{remote_name}:{clean_remote_folder}/{os.path.basename(target_abs)}"
     sz = (
         get_dir_size(target_abs)
         if os.path.isdir(target_abs)
@@ -5437,7 +5452,8 @@ def validate_and_sync_models(provider_id, api_key):
     if p_type == "ollama":
         url = f"{base_url}/api/tags"
     elif p_type == "gemini":
-        url = f"{base_url}/models?key={api_key}"
+        url = f"{base_url}/models"
+        headers["x-goog-api-key"] = api_key
     elif p_type == "anthropic":
         url = f"{base_url}/models"
         headers["x-api-key"] = api_key
@@ -5671,7 +5687,7 @@ def query_agentic_ai(prompt, system_prompt=None, history=None):
 
     try:
         if p_type == "gemini":
-            url = f"{base_url}/models/{model}:generateContent?key={api_key}"
+            url = f"{base_url}/models/{model}:generateContent"
             contents = []
             for turn in clean_history:
                 g_role = "user" if turn["role"] == "user" else "model"
@@ -5697,6 +5713,7 @@ def query_agentic_ai(prompt, system_prompt=None, history=None):
                 data=payload,
                 headers={
                     "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
                     "User-Agent": "TermuxSentinel/2.0",
                 },
             )
@@ -5943,6 +5960,7 @@ def export_chat_transcript(history, filename=None):
 
         with open(out_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
+        _restrict_file_permissions(out_path)
         return True, out_path
     except Exception as e:
         return False, str(e)
@@ -6721,6 +6739,7 @@ def cli_help():
 # CLI ENTRYPOINT ROUTER
 # ==============================================================================
 def cli_entrypoint():
+    install_self_healing_hooks()
     if len(sys.argv) == 1:
         main()
         return
@@ -6813,8 +6832,6 @@ def cli_entrypoint():
             f"Run {NEON_CYAN}'sentinel help'{C_RESET} to view all available commands.\n"
         )
 
-
-install_self_healing_hooks()
 
 if __name__ == "__main__":
     cli_entrypoint()

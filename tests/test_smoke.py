@@ -3,10 +3,30 @@
 """Smoke tests for Termux-Sentinel."""
 
 import json
+import os
+import sys
 from pathlib import Path
 
+import pytest
 import setup_gdrive_credentials
 import Termux_Sentinel
+
+
+@pytest.fixture(autouse=True)
+def isolate_sentinel_user_dirs(tmp_path, monkeypatch):
+    """Isolate all user-config, vault, session, and transcript paths from real $HOME."""
+    cfg_dir = tmp_path / "termux_sentinel_cfg"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    sessions_dir = cfg_dir / "sessions"
+    monkeypatch.setattr(Termux_Sentinel, "VAULT_DIR", str(cfg_dir))
+    monkeypatch.setattr(Termux_Sentinel, "VAULT_FILE", str(cfg_dir / "vault.json"))
+    monkeypatch.setattr(Termux_Sentinel, "CRASH_LOG_FILE", str(cfg_dir / "crash.log"))
+    monkeypatch.setattr(Termux_Sentinel, "AI_CONFIG_FILE", str(cfg_dir / "ai_config.json"))
+    monkeypatch.setattr(Termux_Sentinel, "TRANSCRIPTS_DIR", str(cfg_dir / "transcripts"))
+    monkeypatch.setattr(Termux_Sentinel, "SESSIONS_DIR", str(sessions_dir))
+    monkeypatch.setattr(
+        Termux_Sentinel, "ACTIVE_SESSION_FILE", str(sessions_dir / "active_session.json")
+    )
 
 
 def test_import_and_entrypoints():
@@ -656,3 +676,123 @@ def test_interactive_explorer_tui_flow(tmp_path, monkeypatch, capsys):
 
     assert "PROJECT EXPLORER" in out
     assert not junk.exists()
+
+
+def test_no_import_time_excepthook_mutation():
+    """Importing Termux_Sentinel must not hijack sys.excepthook automatically."""
+    assert getattr(sys.excepthook, "__name__", "") != "_excepthook"
+
+
+def test_gdrive_setup_enforces_0600_permissions(tmp_path, monkeypatch):
+    """setup_gdrive_credentials must lock down rclone.conf permissions to 0o600 on POSIX."""
+    if os.name == "nt":
+        return
+    credentials_path = tmp_path / "client_secret.json"
+    credentials_path.write_text(
+        json.dumps(
+            {
+                "installed": {
+                    "client_id": "test-client-id",
+                    "client_secret": "test-client-secret",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    config_path = tmp_path / ".config" / "rclone" / "rclone.conf"
+    monkeypatch.setattr(setup_gdrive_credentials, "CONFIG_PATH", str(config_path))
+    monkeypatch.setattr(
+        setup_gdrive_credentials.sys,
+        "argv",
+        ["setup_gdrive_credentials.py", str(credentials_path)],
+    )
+    setup_gdrive_credentials.main()
+    mode = config_path.stat().st_mode & 0o777
+    assert mode == 0o600
+
+
+def test_gemini_uses_header_not_query_param(monkeypatch):
+    """Gemini requests must pass API keys via x-goog-api-key header, never ?key= URL param."""
+    captured = {}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self):
+            return json.dumps(self._payload).encode("utf-8")
+
+    def fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+        if req.full_url.endswith("/models"):
+            return FakeResp({"models": [{"name": "models/gemini-2.5-flash"}]})
+        return FakeResp(
+            {"candidates": [{"content": {"parts": [{"text": "Header auth ok"}]}}]}
+        )
+
+    monkeypatch.setattr(Termux_Sentinel.urllib.request, "urlopen", fake_urlopen)
+    ok, _err, models = Termux_Sentinel.validate_and_sync_models("gemini", "GEM_SECRET_123")
+    assert ok is True
+    assert "gemini-2.5-flash" in models
+    assert "?key=" not in captured["url"]
+    assert captured["headers"].get("x-goog-api-key") == "GEM_SECRET_123"
+
+    monkeypatch.setattr(
+        Termux_Sentinel,
+        "load_ai_config",
+        lambda: {
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+            "api_key": "GEM_SECRET_123",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "thinking_level": "none",
+        },
+    )
+    out = Termux_Sentinel.query_agentic_ai("Status?")
+    assert out == "Header auth ok"
+    assert "?key=" not in captured["url"]
+    assert captured["headers"].get("x-goog-api-key") == "GEM_SECRET_123"
+
+
+def test_session_and_transcript_file_permissions():
+    """Sessions and exported transcripts must restrict permissions to 0o600 on POSIX."""
+    if os.name == "nt":
+        return
+    sess = Termux_Sentinel.create_new_session("Security Check")
+    assert (Path(Termux_Sentinel.ACTIVE_SESSION_FILE).stat().st_mode & 0o777) == 0o600
+    assert (
+        Path(Termux_Sentinel.SESSIONS_DIR, f"{sess['session_id']}.json").stat().st_mode
+        & 0o777
+    ) == 0o600
+
+    ok, path_out = Termux_Sentinel.export_chat_transcript(
+        [{"role": "user", "content": "hi"}], "sec_export"
+    )
+    assert ok is True
+    assert (Path(path_out).stat().st_mode & 0o777) == 0o600
+
+
+def test_cli_offload_rejects_traversal_and_vault(tmp_path, capsys):
+    """cli_offload must block remote traversal/remote-colon injection and Vault targets."""
+    sample = tmp_path / "sample_proj"
+    sample.mkdir()
+    Termux_Sentinel.cli_offload(str(sample), remote_folder="../etc")
+    out1 = capsys.readouterr().out
+    assert "Invalid remote folder path" in out1
+
+    Termux_Sentinel.cli_offload(str(sample), remote_folder="evilremote:bucket")
+    out2 = capsys.readouterr().out
+    assert "Invalid remote folder path" in out2
+
+    protected = tmp_path / "Important_Documents"
+    protected.mkdir()
+    Termux_Sentinel.cli_offload(str(protected), remote_folder="Offloaded")
+    out3 = capsys.readouterr().out
+    assert "Protected by Vault" in out3
