@@ -547,17 +547,18 @@ def test_explorer_critical_path_and_whatsapp_safety(tmp_path):
     assert Termux_Sentinel.is_explorer_critical_path(Termux_Sentinel.HOME_DIR) is True
     assert Termux_Sentinel.is_explorer_critical_path(Termux_Sentinel.VAULT_DIR) is True
     assert Termux_Sentinel.is_explorer_critical_path("/sdcard/WhatsApp/Media") is True
-    assert Termux_Sentinel.is_explorer_critical_path(
-        "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/etc"
-    ) is True
+    assert (
+        Termux_Sentinel.is_explorer_critical_path(
+            "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/etc"
+        )
+        is True
+    )
 
     proj = tmp_path / "old_test_project"
     proj.mkdir()
     assert Termux_Sentinel.is_explorer_critical_path(str(proj)) is False
 
-    ubuntu_proj = (
-        "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/root/old_app"
-    )
+    ubuntu_proj = "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs/root/old_app"
     assert Termux_Sentinel.is_explorer_critical_path(ubuntu_proj) is False
 
 
@@ -593,7 +594,9 @@ def test_explorer_scan_suggests_and_protects(tmp_path, monkeypatch):
     old_ts = Termux_Sentinel.time.time() - (45 * 86400)
     Termux_Sentinel.os.utime(old_proj, (old_ts, old_ts))
 
-    items, err = Termux_Sentinel.scan_explorer_dir(str(scan_root), show_hidden=False, sort_by="size")
+    items, err = Termux_Sentinel.scan_explorer_dir(
+        str(scan_root), show_hidden=False, sort_by="size"
+    )
     assert err is None
     by_name = {it["name"]: it for it in items}
 
@@ -625,7 +628,9 @@ def test_explorer_safe_deletion_and_symlink_safety(tmp_path):
 
     items, _ = Termux_Sentinel.scan_explorer_dir(str(tmp_path), show_hidden=False)
     to_del = [
-        it for it in items if it["name"] in ("unwanted_proj", "symlink_to_real", "Important_Documents")
+        it
+        for it in items
+        if it["name"] in ("unwanted_proj", "symlink_to_real", "Important_Documents")
     ]
     deleted, _reclaimed, skipped, errors = Termux_Sentinel.delete_explorer_paths(to_del)
 

@@ -3698,7 +3698,10 @@ def is_explorer_critical_path(path):
             return True
         if os.path.basename(parent) == "rootfs" and base.lower() in EXPLORER_FHS_DIRS:
             return True
-        if os.path.basename(os.path.dirname(parent)) == "installed-rootfs" and base.lower() in EXPLORER_FHS_DIRS:
+        if (
+            os.path.basename(os.path.dirname(parent)) == "installed-rootfs"
+            and base.lower() in EXPLORER_FHS_DIRS
+        ):
             return True
 
     return False
@@ -3811,7 +3814,11 @@ def scan_explorer_dir(target_dir, show_hidden=False, sort_by="size"):
             elif is_dir and "cache" in name_low:
                 suggested = True
                 reason = "CACHE"
-            elif not is_dir and name_low.endswith(EXPLORER_ARCHIVE_EXTS) and sz >= 5 * 1024 * 1024:
+            elif (
+                not is_dir
+                and name_low.endswith(EXPLORER_ARCHIVE_EXTS)
+                and sz >= 5 * 1024 * 1024
+            ):
                 suggested = True
                 reason = "ARCHIVE"
             elif age_days >= 30 and is_dir:
@@ -3846,7 +3853,9 @@ def scan_explorer_dir(target_dir, show_hidden=False, sort_by="size"):
     elif sort_by == "name":
         items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
     elif sort_by == "suggested":
-        items.sort(key=lambda x: (not x["suggested"], -x["size_bytes"], x["name"].lower()))
+        items.sort(
+            key=lambda x: (not x["suggested"], -x["size_bytes"], x["name"].lower())
+        )
     else:
         items.sort(key=lambda x: (-x["size_bytes"], not x["is_dir"], x["name"].lower()))
 
@@ -3932,7 +3941,11 @@ def interactive_explorer(start_path=None):
     while True:
         cols = get_term_cols()
         if needs_scan:
-            animate_safe("SCANNING", f"Indexing {os.path.basename(current_path) or current_path}...", duration=0.35)
+            animate_safe(
+                "SCANNING",
+                f"Indexing {os.path.basename(current_path) or current_path}...",
+                duration=0.35,
+            )
             items, scan_err = scan_explorer_dir(
                 current_path, show_hidden=show_hidden, sort_by=sort_modes[sort_idx]
             )
@@ -3949,7 +3962,9 @@ def interactive_explorer(start_path=None):
             path_disp = "..." + path_disp[-(max_p - 3) :]
         print_section_h2(f"PROJECT EXPLORER: {path_disp}", color=NEON_YELLOW)
 
-        hid_tag = f"{NEON_GREEN}ON{C_RESET}" if show_hidden else f"{TEXT_MUTED}OFF{C_RESET}"
+        hid_tag = (
+            f"{NEON_GREEN}ON{C_RESET}" if show_hidden else f"{TEXT_MUTED}OFF{C_RESET}"
+        )
         sort_tag = f"{NEON_CYAN}{sort_modes[sort_idx].upper()}{C_RESET}"
         sug_count = sum(1 for it in items if it["suggested"])
         print(
@@ -3960,7 +3975,9 @@ def interactive_explorer(start_path=None):
         if scan_err:
             print(f"\n {NEON_RED}✗ Cannot read directory: {scan_err}{C_RESET}")
         elif not items:
-            print(f"\n {TEXT_MUTED}(Directory is empty — press '..' to go up or 'h' for hidden){C_RESET}")
+            print(
+                f"\n {TEXT_MUTED}(Directory is empty — press '..' to go up or 'h' for hidden){C_RESET}"
+            )
 
         total_pages = max(1, (len(items) + page_size - 1) // page_size)
         page = max(1, min(page, total_pages))
@@ -3988,7 +4005,9 @@ def interactive_explorer(start_path=None):
             sz_color = (
                 NEON_RED
                 if it["size_bytes"] >= 100 * 1024 * 1024
-                else (NEON_YELLOW if it["size_bytes"] >= 10 * 1024 * 1024 else NEON_BLUE)
+                else (
+                    NEON_YELLOW if it["size_bytes"] >= 10 * 1024 * 1024 else NEON_BLUE
+                )
             )
             tag = ""
             if it["protected"]:
@@ -4164,12 +4183,20 @@ def interactive_explorer(start_path=None):
                 selected_paths.clear()
                 needs_scan = True
             else:
-                print(f"\n{NEON_CYAN}╔═ SWITCH EXPLORER ROOT ═══════════════════╗{C_RESET}")
+                print(
+                    f"\n{NEON_CYAN}╔═ SWITCH EXPLORER ROOT ═══════════════════╗{C_RESET}"
+                )
                 for ri, r in enumerate(roots, 1):
-                    mark = f"{NEON_GREEN}●{C_RESET}" if r["path"] == current_path else " "
-                    print(f"  [{ri}] {mark} {BRIGHT_WHITE}{r['label']}{C_RESET} {TEXT_MUTED}({r['path']}){C_RESET}")
+                    mark = (
+                        f"{NEON_GREEN}●{C_RESET}" if r["path"] == current_path else " "
+                    )
+                    print(
+                        f"  [{ri}] {mark} {BRIGHT_WHITE}{r['label']}{C_RESET} {TEXT_MUTED}({r['path']}){C_RESET}"
+                    )
                 try:
-                    rc = input(f" {NEON_CYAN}Select root [1-{len(roots)}]: {C_RESET}").strip()
+                    rc = input(
+                        f" {NEON_CYAN}Select root [1-{len(roots)}]: {C_RESET}"
+                    ).strip()
                     if rc.isdigit() and 1 <= int(rc) <= len(roots):
                         current_path = roots[int(rc) - 1]["path"]
                         page = 1
@@ -4195,7 +4222,9 @@ def interactive_explorer(start_path=None):
                     flash_msg = f"{NEON_YELLOW}Item #{idx_num} is not an openable folder.{C_RESET}"
             else:
                 cand = os.path.abspath(
-                    os.path.expanduser(arg) if arg.startswith("~") or os.path.isabs(arg) else os.path.join(current_path, arg)
+                    os.path.expanduser(arg)
+                    if arg.startswith("~") or os.path.isabs(arg)
+                    else os.path.join(current_path, arg)
                 )
                 if os.path.isdir(cand):
                     current_path = cand
@@ -4217,7 +4246,9 @@ def interactive_explorer(start_path=None):
                     added += 1
             selected_paths.clear()
             needs_scan = True
-            flash_msg = f"{NEON_GREEN}✓ Added {added} folder(s) to Preservation Vault.{C_RESET}"
+            flash_msg = (
+                f"{NEON_GREEN}✓ Added {added} folder(s) to Preservation Vault.{C_RESET}"
+            )
             continue
 
         if low in ("c", "del", "delete", "rm"):
@@ -4227,7 +4258,9 @@ def interactive_explorer(start_path=None):
 
             clear_screen()
             print_large_header()
-            print_section_h2("⚠️  CONFIRM FOLDER / PROJECT DELETION  ⚠️", color=NEON_RED)
+            print_section_h2(
+                "⚠️  CONFIRM FOLDER / PROJECT DELETION  ⚠️", color=NEON_RED
+            )
             print(
                 f"\n {C_BOLD}{NEON_RED}▶ ITEMS TO PERMANENTLY DELETE ({human_size(sel_bytes)}):{C_RESET}"
             )
@@ -4250,16 +4283,24 @@ def interactive_explorer(start_path=None):
                 conf = "n"
 
             if conf not in ("y", "yes"):
-                flash_msg = f"{NEON_BLUE}Deletion cancelled. Nothing was touched.{C_RESET}"
+                flash_msg = (
+                    f"{NEON_BLUE}Deletion cancelled. Nothing was touched.{C_RESET}"
+                )
                 continue
 
-            animate_delete(f"Removing {len(sel_items)} selected item(s)...", duration=0.6)
+            animate_delete(
+                f"Removing {len(sel_items)} selected item(s)...", duration=0.6
+            )
             deleted_cnt, reclaimed_b, skipped, errors = delete_explorer_paths(sel_items)
             selected_paths.clear()
             needs_scan = True
-            msg_parts = [f"{NEON_GREEN}✓ Deleted {deleted_cnt} item(s), freed {human_size(reclaimed_b)}{C_RESET}"]
+            msg_parts = [
+                f"{NEON_GREEN}✓ Deleted {deleted_cnt} item(s), freed {human_size(reclaimed_b)}{C_RESET}"
+            ]
             if skipped:
-                msg_parts.append(f"{NEON_YELLOW}({len(skipped)} skipped by safety){C_RESET}")
+                msg_parts.append(
+                    f"{NEON_YELLOW}({len(skipped)} skipped by safety){C_RESET}"
+                )
             if errors:
                 msg_parts.append(f"{NEON_RED}({len(errors)} error(s)){C_RESET}")
             flash_msg = " ".join(msg_parts)
