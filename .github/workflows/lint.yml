@@ -6,16 +6,21 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
   python-lint:
+    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
+          ref: ${{ github.head_ref || github.ref_name }}
           fetch-depth: 0
 
       - uses: actions/setup-python@v7
@@ -40,18 +45,34 @@ jobs:
       - name: pyupgrade
         run: pyupgrade --py310-plus $(find . -name '*.py') || true
 
+      - name: Check remote sync before commit
+        id: sync_check
+        run: |
+          TARGET_BRANCH="${{ github.head_ref || github.ref_name }}"
+          git fetch origin "$TARGET_BRANCH"
+          LOCAL_SHA=$(git rev-parse HEAD)
+          REMOTE_SHA=$(git rev-parse FETCH_HEAD)
+          if [ "$LOCAL_SHA" = "$REMOTE_SHA" ]; then
+            echo "in_sync=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Remote branch $TARGET_BRANCH advanced ($LOCAL_SHA -> $REMOTE_SHA); skipping stale auto-commit."
+            echo "in_sync=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Commit fixes
+        if: steps.sync_check.outputs.in_sync == 'true'
         uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.0.0
         with:
           commit_message: "style: auto-fix Python syntax & formatting"
-          branch: ${{ github.head_ref }}
+          branch: ${{ github.head_ref || github.ref_name }}
+          skip_fetch: true
 
   shell-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
+          ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Run ShellCheck
         run: |
